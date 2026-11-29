@@ -6,53 +6,53 @@ import yaml
 class ContextEngine:
     """Evalúa el contexto actual y selecciona la receta YAML aplicable."""
 
-    def __init__(self, recipes_dir: Path):
-        self.recipes_dir = Path(recipes_dir)
+    def __init__(self, directorio_recetas: Path):
+        self.directorio_recetas = Path(directorio_recetas)
 
     def load_recipes(self) -> List[Dict[str, Any]]:
         """Carga todas las recetas válidas (.yaml / .yml) desde el directorio."""
-        if not self.recipes_dir.exists():
+        if not self.directorio_recetas.exists():
             return []
 
-        recipes: List[Dict[str, Any]] = []
-        for file_path in sorted(self.recipes_dir.glob("*.y*ml")):
+        recetas: List[Dict[str, Any]] = []
+        for ruta_archivo in sorted(self.directorio_recetas.glob("*.y*ml")):
             try:
-                with file_path.open("r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f) or {}
-                if isinstance(data, dict) and data.get("enabled", True):
-                    data.setdefault("name", file_path.stem)
-                    recipes.append(data)
-            except Exception as exc:
-                print(f"[ContextEngine] Error leyendo '{file_path.name}': {exc}")
+                with ruta_archivo.open("r", encoding="utf-8") as archivo:
+                    datos = yaml.safe_load(archivo) or {}
+                if isinstance(datos, dict) and datos.get("enabled", True):
+                    datos.setdefault("name", ruta_archivo.stem)
+                    recetas.append(datos)
+            except Exception as excepcion:
+                print(f"[ContextEngine] Error leyendo '{ruta_archivo.name}': {excepcion}")
 
         # Mayor prioridad primero (por defecto 0)
-        recipes.sort(key=lambda r: r.get("priority", 0), reverse=True)
-        return recipes
+        recetas.sort(key=lambda receta: receta.get("priority", 0), reverse=True)
+        return recetas
 
-    def evaluate(self, context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def evaluate(self, contexto: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Devuelve la receta de mayor prioridad cuyas condiciones coincidan con el contexto."""
-        for recipe in self.load_recipes():
-            conditions = recipe.get("conditions", {})
-            if self._matches(conditions, context):
-                return recipe
+        for receta in self.load_recipes():
+            condiciones = receta.get("conditions", {})
+            if self._matches(condiciones, contexto):
+                return receta
         return None
 
     @staticmethod
-    def _matches(conditions: Dict[str, Any], context: Dict[str, Any]) -> bool:
-        if not conditions:
+    def _matches(condiciones: Dict[str, Any], contexto: Dict[str, Any]) -> bool:
+        if not condiciones:
             return True
 
-        if "ac_online" in conditions and context.get("ac_online") != conditions["ac_online"]:
+        if "ac_online" in condiciones and contexto.get("ac_online") != condiciones["ac_online"]:
             return False
 
-        if "max_battery_percent" in conditions:
-            battery = context.get("battery_percent")
-            if battery is None or battery > conditions["max_battery_percent"]:
+        if "max_battery_percent" in condiciones:
+            bateria = contexto.get("battery_percent")
+            if bateria is None or bateria > condiciones["max_battery_percent"]:
                 return False
 
-        if "min_battery_percent" in conditions:
-            battery = context.get("battery_percent")
-            if battery is None or battery < conditions["min_battery_percent"]:
+        if "min_battery_percent" in condiciones:
+            bateria = contexto.get("battery_percent")
+            if bateria is None or bateria < condiciones["min_battery_percent"]:
                 return False
 
         return True

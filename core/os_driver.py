@@ -12,11 +12,11 @@ class BaseOSDriver(ABC):
         """Obtiene métricas/estado actual del sistema relevante para el contexto."""
 
     @abstractmethod
-    def set_power_plan(self, plan_guid: str) -> bool:
+    def set_power_plan(self, identificador_plan: str) -> bool:
         """Activa un plan de energía específico en el sistema."""
 
     @abstractmethod
-    def apply_recipe(self, recipe: Dict[str, Any]) -> Dict[str, Any]:
+    def apply_recipe(self, receta: Dict[str, Any]) -> Dict[str, Any]:
         """Aplica un diccionario de configuración proveniente de una receta YAML."""
 
 
@@ -24,7 +24,7 @@ class Windows11Driver(BaseOSDriver):
     """Implementación concreta del driver para Windows 11."""
 
     # GUIDs estándar de planes de energía en Windows
-    POWER_PLANS = {
+    PLANES_ENERGIA = {
         "balanced": "381b4222-f694-41f0-9685-ff5bb260df2e",
         "high_performance": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
         "power_saver": "a1841308-3541-4fab-bc81-f71556f20b4a",
@@ -42,46 +42,46 @@ class Windows11Driver(BaseOSDriver):
                 ("BatteryFullLifeTime", ctypes.c_ulong),
             ]
 
-        status = SYSTEM_POWER_STATUS()
-        ac_online = None
-        battery_pct = None
+        estado = SYSTEM_POWER_STATUS()
+        alimentacion_red = None
+        porcentaje_bateria = None
 
-        if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
-            ac_online = status.ACLineStatus == 1
-            if status.BatteryLifePercent != 255:
-                battery_pct = int(status.BatteryLifePercent)
+        if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(estado)):
+            alimentacion_red = estado.ACLineStatus == 1
+            if estado.BatteryLifePercent != 255:
+                porcentaje_bateria = int(estado.BatteryLifePercent)
 
         return {
             "os": "windows_11",
-            "ac_online": ac_online,
-            "battery_percent": battery_pct,
+            "ac_online": alimentacion_red,
+            "battery_percent": porcentaje_bateria,
         }
 
-    def set_power_plan(self, plan_guid_or_alias: str) -> bool:
+    def set_power_plan(self, identificador_o_alias_plan: str) -> bool:
         """Cambia el plan de energía activo usando powercfg."""
-        guid = self.POWER_PLANS.get(plan_guid_or_alias.lower(), plan_guid_or_alias)
+        identificador_plan = self.PLANES_ENERGIA.get(identificador_o_alias_plan.lower(), identificador_o_alias_plan)
         try:
-            result = subprocess.run(
-                ["powercfg", "/setactive", guid],
+            resultado = subprocess.run(
+                ["powercfg", "/setactive", identificador_plan],
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            return result.returncode == 0
+            return resultado.returncode == 0
         except Exception:
             return False
 
-    def apply_recipe(self, recipe: Dict[str, Any]) -> Dict[str, Any]:
+    def apply_recipe(self, receta: Dict[str, Any]) -> Dict[str, Any]:
         """Ejecuta los ajustes definidos dentro de una receta."""
-        results: Dict[str, Any] = {}
-        settings = recipe.get("settings", {})
+        resultados: Dict[str, Any] = {}
+        ajustes = receta.get("settings", {})
 
-        if "power_plan" in settings:
-            plan = settings["power_plan"]
-            results["power_plan"] = {
-                "target": plan,
-                "applied": self.set_power_plan(plan),
+        if "power_plan" in ajustes:
+            plan_energia = ajustes["power_plan"]
+            resultados["power_plan"] = {
+                "target": plan_energia,
+                "applied": self.set_power_plan(plan_energia),
             }
 
-        return results
+        return resultados
 

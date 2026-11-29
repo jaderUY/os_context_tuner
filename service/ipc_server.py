@@ -11,8 +11,8 @@ import win32pipe
 import win32process
 import win32security
 
-PIPE_NAME = r"\\.\pipe\OSContextTunerPipe"
-BUFFER_SIZE = 65536
+NOMBRE_TUBERIA = r"\\.\pipe\OSContextTunerPipe"
+TAMANO_BUFFER = 65536
 
 
 def construir_security_attributes_estricto() -> win32security.SECURITY_ATTRIBUTES:
@@ -20,138 +20,144 @@ def construir_security_attributes_estricto() -> win32security.SECURITY_ATTRIBUTE
     Crea una SECURITY_ATTRIBUTES con DACL estricta:
     - SYSTEM (SY): Acceso total
     - Built-in Administrators (BA): Acceso total
-    - Usuario interactivo actual (si aplica en pruebas locales): Lectura/Escritura
+    - Usuarios interactivos: Lectura/Escritura
     """
-    sd = win32security.SECURITY_DESCRIPTOR()
-    dacl = win32security.ACL()
+    descriptor_seguridad = win32security.SECURITY_DESCRIPTOR()
+    lista_control_acceso = win32security.ACL()
 
-    sid_system = win32security.ConvertStringSidToSid("S-1-5-18")          # Local System
-    sid_admins = win32security.ConvertStringSidToSid("S-1-5-32-544")      # Administrators
+    sid_sistema = win32security.ConvertStringSidToSid("S-1-5-18")          # Local System
+    sid_administradores = win32security.ConvertStringSidToSid("S-1-5-32-544")      # Administrators
+    sid_usuarios_interactivos = win32security.ConvertStringSidToSid("S-1-5-4")
 
     # Permisos genéricos de lectura y escritura en pipe
-    pipe_rw_access = win32con.GENERIC_READ | win32con.GENERIC_WRITE
+    acceso_tuberia_lectura_escritura = win32con.GENERIC_READ | win32con.GENERIC_WRITE
 
-    dacl.AddAccessAllowedAce(win32security.ACL_REVISION, win32con.GENERIC_ALL, sid_system)
-    dacl.AddAccessAllowedAce(win32security.ACL_REVISION, win32con.GENERIC_ALL, sid_admins)
+    lista_control_acceso.AddAccessAllowedAce(win32security.ACL_REVISION, win32con.GENERIC_ALL, sid_sistema)
+    lista_control_acceso.AddAccessAllowedAce(win32security.ACL_REVISION, win32con.GENERIC_ALL, sid_administradores)
+    lista_control_acceso.AddAccessAllowedAce(
+        win32security.ACL_REVISION,
+        acceso_tuberia_lectura_escritura,
+        sid_usuarios_interactivos,
+    )
 
-    # Opcional: permitir al usuario que lanza el proceso de prueba si no es SYSTEM/Admin
+    # También permite pruebas locales cuando el servidor se ejecuta como usuario normal.
     try:
-        token = win32security.OpenProcessToken(
+        identificador_token = win32security.OpenProcessToken(
             win32process.GetCurrentProcess(), win32security.TOKEN_QUERY
         )
-        user_sid, _ = win32security.GetTokenInformation(token, win32security.TokenUser)
-        dacl.AddAccessAllowedAce(win32security.ACL_REVISION, pipe_rw_access, user_sid)
+        sid_usuario, _ = win32security.GetTokenInformation(identificador_token, win32security.TokenUser)
+        lista_control_acceso.AddAccessAllowedAce(win32security.ACL_REVISION, acceso_tuberia_lectura_escritura, sid_usuario)
     except pywintypes.error:
         pass
 
-    sd.SetSecurityDescriptorDacl(True, dacl, False)
+    descriptor_seguridad.SetSecurityDescriptorDacl(True, lista_control_acceso, False)
 
-    sa = win32security.SECURITY_ATTRIBUTES()
-    sa.SECURITY_DESCRIPTOR = sd
-    sa.bInheritHandle = False
-    return sa
+    atributos_seguridad = win32security.SECURITY_ATTRIBUTES()
+    atributos_seguridad.SECURITY_DESCRIPTOR = descriptor_seguridad
+    atributos_seguridad.bInheritHandle = False
+    return atributos_seguridad
 
 
 class NamedPipeIPCServer:
     def __init__(
         self,
-        pipe_name: str = PIPE_NAME,
-        handler: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+        nombre_tuberia: str = NOMBRE_TUBERIA,
+        manejador: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
     ):
-        self.pipe_name = pipe_name
-        self.handler = handler or self._default_handler
-        self._stop_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self.nombre_tuberia = nombre_tuberia
+        self.manejador = manejador or self._default_handler
+        self.evento_detencion = threading.Event()
+        self.hilo: Optional[threading.Thread] = None
 
     @staticmethod
-    def _default_handler(payload: Dict[str, Any]) -> Dict[str, Any]:
-        action = payload.get("action")
-        if action == "ping":
+    def _default_handler(carga: Dict[str, Any]) -> Dict[str, Any]:
+        accion = carga.get("action")
+        if accion == "ping":
             return {"status": "ok", "message": "Servicio OS Context Tuner activo"}
-        return {"status": "ignored", "message": f"Acción no reconocida: {action}"}
+        return {"status": "ignored", "message": f"Acción no reconocida: {accion}"}
 
-    def _crear_pipe_instancia(self, sa: win32security.SECURITY_ATTRIBUTES):
+    def _crear_pipe_instancia(self, atributos_seguridad: win32security.SECURITY_ATTRIBUTES):
         return win32pipe.CreateNamedPipe(
-            self.pipe_name,
+            self.nombre_tuberia,
             win32pipe.PIPE_ACCESS_DUPLEX,
             win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT,
             win32pipe.PIPE_UNLIMITED_INSTANCES,
-            BUFFER_SIZE,
-            BUFFER_SIZE,
+            TAMANO_BUFFER,
+            TAMANO_BUFFER,
             0,
-            sa,
+            atributos_seguridad,
         )
 
     def _serve_loop(self):
-        sa = construir_security_attributes_estricto()
+        atributos_seguridad = construir_security_attributes_estricto()
 
-        while not self._stop_event.is_set():
-            pipe_handle = None
+        while not self.evento_detencion.is_set():
+            controlador_tuberia = None
             try:
-                pipe_handle = self._crear_pipe_instancia(sa)
+                controlador_tuberia = self._crear_pipe_instancia(atributos_seguridad)
 
                 # Evento overlappeado para poder cancelar ConnectNamedPipe al detener el servicio
-                connect_event = win32event.CreateEvent(None, True, False, None)
-                overlapped = pywintypes.OVERLAPPED()
-                overlapped.hEvent = connect_event
+                evento_conexion = win32event.CreateEvent(None, True, False, None)
+                operacion_superpuesta = pywintypes.OVERLAPPED()
+                operacion_superpuesta.hEvent = evento_conexion
 
                 try:
-                    win32pipe.ConnectNamedPipe(pipe_handle, overlapped)
-                except pywintypes.error as e:
-                    if e.winerror == winerror.ERROR_PIPE_CONNECTED:
+                    win32pipe.ConnectNamedPipe(controlador_tuberia, operacion_superpuesta)
+                except pywintypes.error as error_win32:
+                    if error_win32.winerror == winerror.ERROR_PIPE_CONNECTED:
                         pass
-                    elif e.winerror == winerror.ERROR_IO_PENDING:
-                        while not self._stop_event.is_set():
-                            rc = win32event.WaitForSingleObject(connect_event, 250)
-                            if rc == win32event.WAIT_OBJECT_0:
+                    elif error_win32.winerror == winerror.ERROR_IO_PENDING:
+                        while not self.evento_detencion.is_set():
+                            resultado_espera = win32event.WaitForSingleObject(evento_conexion, 250)
+                            if resultado_espera == win32event.WAIT_OBJECT_0:
                                 break
-                        if self._stop_event.is_set():
-                            win32file.CancelIo(pipe_handle)
+                        if self.evento_detencion.is_set():
+                            win32file.CancelIo(controlador_tuberia)
                             break
                     else:
                         raise
                 finally:
-                    win32file.CloseHandle(connect_event)
+                    win32file.CloseHandle(evento_conexion)
 
-                if self._stop_event.is_set():
+                if self.evento_detencion.is_set():
                     break
 
                 # Leer petición del cliente
-                _, raw_data = win32file.ReadFile(pipe_handle, BUFFER_SIZE)
-                if raw_data:
+                _, datos_crudos = win32file.ReadFile(controlador_tuberia, TAMANO_BUFFER)
+                if datos_crudos:
                     try:
-                        request_data = json.loads(raw_data.decode("utf-8"))
-                        response_data = self.handler(request_data)
+                        datos_solicitud = json.loads(datos_crudos.decode("utf-8"))
+                        datos_respuesta = self.manejador(datos_solicitud)
                     except json.JSONDecodeError:
-                        response_data = {"status": "error", "message": "JSON inválido"}
-                    except Exception as exc:
-                        response_data = {"status": "error", "message": str(exc)}
+                        datos_respuesta = {"status": "error", "message": "JSON inválido"}
+                    except Exception as excepcion:
+                        datos_respuesta = {"status": "error", "message": str(excepcion)}
 
-                    encoded_resp = json.dumps(response_data).encode("utf-8")
-                    win32file.WriteFile(pipe_handle, encoded_resp)
+                    respuesta_codificada = json.dumps(datos_respuesta).encode("utf-8")
+                    win32file.WriteFile(controlador_tuberia, respuesta_codificada)
 
-                win32file.FlushFileBuffers(pipe_handle)
+                win32file.FlushFileBuffers(controlador_tuberia)
 
-            except pywintypes.error as e:
-                if not self._stop_event.is_set():
-                    print(f"[IPC] Error de Win32 en Named Pipe: {e}")
+            except pywintypes.error as error_win32:
+                if not self.evento_detencion.is_set():
+                    print(f"[IPC] Error de Win32 en Named Pipe: {error_win32}")
             finally:
-                if pipe_handle:
+                if controlador_tuberia:
                     try:
-                        win32pipe.DisconnectNamedPipe(pipe_handle)
+                        win32pipe.DisconnectNamedPipe(controlador_tuberia)
                     except pywintypes.error:
                         pass
-                    win32file.CloseHandle(pipe_handle)
+                    win32file.CloseHandle(controlador_tuberia)
 
     def start(self):
-        if self._thread and self._thread.is_alive():
+        if self.hilo and self.hilo.is_alive():
             return
-        self._stop_event.clear()
-        self._thread = threading.Thread(target=self._serve_loop, name="NamedPipeIPCServer", daemon=True)
-        self._thread.start()
+        self.evento_detencion.clear()
+        self.hilo = threading.Thread(target=self._serve_loop, name="NamedPipeIPCServer", daemon=True)
+        self.hilo.start()
 
     def stop(self):
-        self._stop_event.set()
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=3.0)
+        self.evento_detencion.set()
+        if self.hilo and self.hilo.is_alive():
+            self.hilo.join(timeout=3.0)
 
