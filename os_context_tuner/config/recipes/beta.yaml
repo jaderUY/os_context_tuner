@@ -1,0 +1,9 @@
+name: beta
+id_receta: a27bdf6c-1a2d-4700-ad0f-cee22b71fd4e
+priority: 10
+enabled: true
+conditions:
+  min_battery_percent: 18
+  max_battery_percent: 80
+settings:
+  power_plan: balanced
