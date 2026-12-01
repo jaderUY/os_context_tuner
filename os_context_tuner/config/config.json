@@ -1,8 +1,0 @@
-{
-  "api_base_url": "https://oct-backend-api.onrender.com",
-  "ws_url": "wss://oct-backend-api.onrender.com/ws/agent",
-  "device_id": "win11-local-dev",
-  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzaDk4OTZ2IiwiZW1haWwiOiJqZGFyYXVqb2FAaXRjLmVkdS5jbyIsInJvbCI6InN0YW5kYXJkIiwiZXhwIjoxNzk1OTkzODA5fQ.Q81dRj-iCYYNrlTBz4emmC_ey_60tde8khuo5Kqx-Mg",
-  "recipes_dir": "config/recipes",
-  "context_poll_interval_sec": 15
-}

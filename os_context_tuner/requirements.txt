@@ -1,6 +1,0 @@
-Pillow
-pystray
-pywin32
-PyYAML
-requests
-websocket-client
